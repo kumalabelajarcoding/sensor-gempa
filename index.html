@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Monitoring Gempa Realtime</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #eef2f5;
+      padding: 20px;
+    }
+    h2 { margin-bottom: 10px; }
+
+    .status {
+      padding: 8px 15px;
+      border-radius: 25px;
+      background: #ddd;
+      display: inline-block;
+      margin-bottom: 20px;
+      font-weight: bold;
+    }
+
+    .cards {
+      display: flex;
+      flex-wrap: wrap;
+    }
+
+    .card {
+      background: white;
+      padding: 20px;
+      width: 260px;
+      border-radius: 10px;
+      margin: 10px;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.1);
+    }
+
+    .val {
+      font-size: 32px;
+      font-weight: bold;
+      margin-top: 10px;
+    }
+
+    .level {
+      padding: 6px 12px;
+      display: inline-block;
+      border-radius: 6px;
+      margin-top: 10px;
+      font-weight: bold;
+      color: white;
+    }
+
+    .AMAN    { background:#2ecc71; }
+    .KECIL   { background:#f1c40f; }
+    .SEDANG  { background:#e67e22; }
+    .BAHAYA  { background:#e74c3c; }
+
+    table {
+      width: 100%;
+      margin-top: 25px;
+      border-collapse: collapse;
+    }
+    th, td {
+      border: 1px solid #bbb;
+      padding: 8px;
+      text-align: center;
+      background: white;
+    }
+
+    #downloadBtn {
+      margin-top: 10px;
+      padding: 10px 20px;
+      border: none;
+      background: #34495e;
+      color: white;
+      font-weight: bold;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    /* Pagination */
+    .pagination {
+      margin-top: 15px;
+      text-align: center;
+    }
+    .pagination button {
+      padding: 6px 12px;
+      margin: 3px;
+      border: none;
+      background: #4A53FF;
+      color: white;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+<h2>Monitoring Gempa Realtime</h2>
+<div id="status" class="status">Connecting...</div>
+
+<!-- Kartu sensor -->
+<div class="cards">
+
+  <div class="card">
+    <h3>MPU Lantai 1</h3>
+    <div id="mpu1" class="val">-</div>
+    <div id="lvl1" class="level AMAN">AMAN</div>
+  </div>
+
+  <div class="card">
+    <h3>MPU Lantai 2</h3>
+    <div id="mpu2" class="val">-</div>
+    <div id="lvl2" class="level AMAN">AMAN</div>
+  </div>
+
+  <div class="card">
+    <h3>Rata-rata</h3>
+    <div id="avg" class="val">-</div>
+    <div id="lvlAvg" class="level AMAN">AMAN</div>
+  </div>
+
+</div>
+
+<!-- Tabel Log -->
+<h3>Riwayat Data</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>Waktu</th>
+      <th>MPU1</th>
+      <th>MPU2</th>
+      <th>AVG</th>
+      <th>Level</th>
+    </tr>
+  </thead>
+  <tbody id="logBody"></tbody>
+</table>
+
+<div class="pagination">
+  <button onclick="prevPage()">Prev</button>
+  <span id="pageInfo"></span>
+  <button onclick="nextPage()">Next</button>
+</div>
+
+<button id="downloadBtn">Download Excel (CSV)</button>
+
+<script>
+  let ESP_IP = "192.168.1.73";  // GANTI IP ESP32 MU
+
+  let ws;
+  let logData = [];
+  let rowsPerPage = 10;
+  let currentPage = 1;
+
+  function connectWebSocket() {
+    ws = new WebSocket("ws://" + ESP_IP + ":81/");
+
+    ws.onopen = () => {
+      status.innerHTML = "Connected ✓";
+      status.style.background = "#7CFC00";
+    };
+
+    ws.onclose = () => {
+      status.innerHTML = "Reconnecting...";
+      status.style.background = "#ffcc00";
+      setTimeout(connectWebSocket, 1500);
+    };
+
+    ws.onmessage = event => {
+      let d = JSON.parse(event.data);
+
+      // tampil realtime
+      mpu1.textContent = d.mpu1.toFixed(3);
+      mpu2.textContent = d.mpu2.toFixed(3);
+      avg.textContent  = d.avg.toFixed(3);
+
+      // update level
+      updateLevel(d.mpu1, "lvl1");
+      updateLevel(d.mpu2, "lvl2");
+      updateLevel(d.avg,  "lvlAvg");
+
+      // log
+      let now = new Date().toLocaleString();
+      let lvl = getLevel(d.avg);
+      logData.push([now, d.mpu1, d.mpu2, d.avg, lvl]);
+
+      renderTable();
+    };
+  }
+
+  function getLevel(v) {
+    if (v >= 6) return "BAHAYA";
+    if (v >= 4) return "SEDANG";
+    if (v >= 2) return "KECIL";
+    return "AMAN";
+  }
+
+  function updateLevel(val, elId) {
+    let lvl = getLevel(val);
+    let el = document.getElementById(elId);
+
+    el.className = "level " + lvl;
+    el.textContent = lvl;
+  }
+
+  function renderTable() {
+    let start = (currentPage - 1) * rowsPerPage;
+    let end = start + rowsPerPage;
+
+    let rows = logData.slice().reverse().slice(start, end);
+
+    logBody.innerHTML = "";
+    rows.forEach(r => {
+      logBody.innerHTML += `
+        <tr>
+          <td>${r[0]}</td>
+          <td>${r[1].toFixed(3)}</td>
+          <td>${r[2].toFixed(3)}</td>
+          <td>${r[3].toFixed(3)}</td>
+          <td>${r[4]}</td>
+        </tr>
+      `;
+    });
+
+    pageInfo.textContent = `Page ${currentPage}`;
+  }
+
+  function prevPage() {
+    if (currentPage > 1) {
+      currentPage--;
+      renderTable();
+    }
+  }
+
+  function nextPage() {
+    let maxPage = Math.ceil(logData.length / rowsPerPage);
+    if (currentPage < maxPage) {
+      currentPage++;
+      renderTable();
+    }
+  }
+
+  connectWebSocket();
+
+  // Download CSV
+  downloadBtn.onclick = () => {
+    let csv = "Waktu,MPU1,MPU2,AVG,Level\n";
+    logData.forEach(r => csv += `${r[0]},${r[1]},${r[2]},${r[3]},${r[4]}\n`);
+
+    let blob = new Blob([csv], { type: "text/csv" });
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "data_gempa.csv";
+    a.click();
+  };
+</script>
+
+</body>
+</html>
